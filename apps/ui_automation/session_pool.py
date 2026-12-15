@@ -281,11 +281,16 @@ class BrowserSessionPool:
 
     async def _stop_async(self, alias: str | None) -> None:
         with self._lock:
-            targets = (
-                [self._entries[alias]]
-                if alias is not None and alias in self._entries
-                else list(self._entries.values())
-            )
+            if alias is not None:
+                entry = self._entries.get(alias)
+                if entry is None:
+                    # 未知 alias 必须是 no-op：若落入「停全部」分支，
+                    # 一个拼错的 alias 就会清掉所有人的会话。
+                    logger.info("命名会话池忽略未知 alias 回收请求 alias=%s", alias)
+                    return
+                targets = [entry]
+            else:
+                targets = list(self._entries.values())
         for entry in targets:
             await self._evict(entry)
 
