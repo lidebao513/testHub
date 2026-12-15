@@ -171,6 +171,23 @@ def test_stop_alias_and_stop_all(make_pool):
     assert pool.stats() == {}
 
 
+def test_stop_unknown_alias_is_noop_and_does_not_stop_all(make_pool):
+    """底层 _stop_async 安全语义：未知 alias 不能落入「停全部」分支。"""
+    pool, sessions = make_pool()
+    pool.run_sync("admin", _echo, profile_factory=_profile_factory())
+    pool.run_sync("user", _echo, profile_factory=_profile_factory())
+
+    # 拼错的 alias 必须 no-op：既不 kill 任何会话，也不改池内容。
+    pool.stop("does-not-exist")
+    assert [s.kills for s in sessions] == [0, 0]
+    assert set(pool.stats()) == {"admin", "user"}
+
+    # 确认 stop(None) 仍能停全部，没被上面的守护误伤。
+    pool.stop()
+    assert [s.kills for s in sessions] == [1, 1]
+    assert pool.stats() == {}
+
+
 def test_persist_archives_state_on_eviction(make_pool, monkeypatch, tmp_path):
     monkeypatch.setenv("UI_SESSION_ALIAS_ENABLED", "true")
     monkeypatch.setenv("UI_SESSION_STATE_DIR", str(tmp_path))
