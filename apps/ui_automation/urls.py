@@ -26,8 +26,9 @@ from .views import (
 )
 from .views_closed_loop import ClosedLoopRunView, ClosedLoopStatusView
 from .views_config import AIIntelligentModeConfigViewSet, EnvironmentConfigViewSet
-from .views_smart_input import SmartInputParseView
 from .views_script_generate import ScriptGenerateView
+from .views_session_pool import SessionPoolStatsView, SessionPoolStopView
+from .views_smart_input import SmartInputParseView
 
 router = DefaultRouter()
 router.register(r'dashboard', UiDashboardViewSet, basename='dashboard')
@@ -66,6 +67,9 @@ urlpatterns = [
     path('smart-input/parse/', SmartInputParseView.as_view()),
     # #185 阶段二：Playwright MCP 脚本生成（预览，不落库）
     path('scripts/generate/', ScriptGenerateView.as_view()),
+    # #583 命名会话池运维端点：只读状态 + 管理员回收（均仅当前 worker）
+    path('session-pool/stats/', SessionPoolStatsView.as_view()),
+    path('session-pool/stop/', SessionPoolStopView.as_view()),
 ]
 
 # 添加媒体文件路由
