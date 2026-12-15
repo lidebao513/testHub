@@ -114,6 +114,25 @@
 
 任一失败 → 止步于 3b-2，不强上。
 
+### 实施补记（2026-11-26，P2）
+
+已按"默认关闭、显式生效"落地代码与自动守护（commit 待提交）：
+
+- 新增 `apps/ui_automation/session_pool.py`：专用后台 event loop + alias 级
+  `BrowserSession` 池，`keep_alive=True`、idle TTL、LRU 驱逐、`stop(alias|None)`、
+  异常任务后 session 复用、登录态仅经 `SessionRegistry` 归档；池**仅进程内**，
+  每个 Django/Celery worker 独立，不跨进程共享 CDP。
+- `UI_SESSION_POOL_ENABLED` 必须与既有 `UI_SESSION_ALIAS_ENABLED` +
+  `UI_SESSION_STATE_DIR` + 合法 alias 同时满足才生效；池忙/创建失败一律降级到
+  #180/3b-2 既有路径，零默认行为变化。
+- `ai_agent._stop_event_buses()` 对池专用 loop 直接跳过，避免误停常驻 EventBus；
+  新增 20 项守护测试，UI 全量 531 passed / 1 skip。
+
+**真机 PoC 状态**：门禁 1（真实 `keep_alive=True` 连续两次 `Agent.run()`）与
+门禁 2（真实 browser-use EventBus 存活）仍未做——需显式授权启动浏览器/服务后补；
+在通过前不要把池开关打开用于生产。门禁 3（多进程边界）已按“进程内池”拍板，
+门禁 4（TTL/异常/stop/alias 隔离）已由单测覆盖。
+
 ---
 
 ## 6. 待你拍板（建议已给）
