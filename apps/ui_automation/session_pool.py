@@ -293,11 +293,16 @@ class BrowserSessionPool:
         with self._lock:
             if self._entries.get(entry.alias) is entry:
                 self._entries.pop(entry.alias, None)
-        self._archive_state(entry)
+        # browser-use 的 BrowserSession.kill() 会先 dispatch SaveStorageStateEvent
+        # 把最新 Cookie 写回 profile.storage_state 指向的 runtime 路径，再停 watchdog。
+        # 因此必须「先 kill 完成最后写回 → 再归档 → 最后清理 runtime」：
+        # 若先清理再 kill，kill 阶段的写回会在清理之后重新生成 runtime 文件，
+        # 造成含真实 Cookie 的残留（凭据卫生风险）。
         try:
             await entry.session.kill()
         except Exception as exc:  # noqa: BLE001 - 回收失败不污染业务结果
             logger.warning("命名会话池回收失败 alias=%s: %s", entry.alias, type(exc).__name__)
+        self._archive_state(entry)
         logger.info("命名会话池已回收会话 alias=%s", entry.alias)
 
     @staticmethod

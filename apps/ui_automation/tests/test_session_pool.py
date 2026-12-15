@@ -28,23 +28,27 @@ class FakeProfile:
 
 
 class FakeSession:
-    def __init__(self, profile):
+    def __init__(self, profile, on_kill=None):
         self.profile = profile
         self.kills = 0
+        self.on_kill = on_kill
 
     async def kill(self):
         self.kills += 1
+        # 模拟 browser-use BrowserSession.kill() 最后写回 storage_state 的行为。
+        if self.on_kill is not None:
+            self.on_kill()
 
 
 @pytest.fixture
 def make_pool():
     pools = []
 
-    def _make():
+    def _make(on_kill=None):
         sessions = []
 
         def factory(profile):
-            session = FakeSession(profile)
+            session = FakeSession(profile, on_kill=on_kill)
             sessions.append(session)
             return session
 
@@ -192,6 +196,36 @@ def test_persist_archives_state_on_eviction(make_pool, monkeypatch, tmp_path):
     saved = registry.load("admin")
     assert saved == {"cookies": [{"name": "fake"}], "origins": []}
     assert not runtime_path.exists()
+
+
+def test_evict_archives_kill_time_writeback_and_leaves_no_runtime(make_pool, monkeypatch, tmp_path):
+    """守护 582 真机暴露的顺序缺陷：kill 会写回 state，必须先 kill 再归档+清理。
+
+    若 _evict 先清理再 kill，kill 阶段写回的 Cookie 会重新生成 runtime 文件，
+    既丢失最新登录态，又留下含真实 Cookie 的残留。此测试让 FakeSession.kill()
+    写入一条新 Cookie，断言它被归档到正式 state 且 runtime 文件最终消失。
+    """
+    monkeypatch.setenv("UI_SESSION_ALIAS_ENABLED", "true")
+    monkeypatch.setenv("UI_SESSION_STATE_DIR", str(tmp_path))
+    registry = session_registry.SessionRegistry(tmp_path)
+    runtime_path = registry.prepare_runtime_state("admin", {"cookies": [], "origins": []})
+
+    def on_kill():
+        # 模拟 kill() 内 SaveStorageStateEvent 把最新 Cookie 写回 runtime 路径。
+        runtime_path.write_text(
+            json.dumps({"cookies": [{"name": "refresh_token", "value": "v"}], "origins": []}),
+            encoding="utf-8",
+        )
+
+    pool, sessions = make_pool(on_kill=on_kill)
+    pool.run_sync("admin", _echo, profile_factory=_profile_factory(runtime_path), persist=True)
+    assert sessions[0].kills == 0
+    pool.stop("admin")
+
+    assert sessions[0].kills == 1
+    saved = registry.load("admin")
+    assert saved == {"cookies": [{"name": "refresh_token", "value": "v"}], "origins": []}
+    assert not runtime_path.exists(), "kill 写回的 runtime 文件必须在归档后清理干净"
 
 
 def test_profile_creation_failure_degrades(make_pool):
