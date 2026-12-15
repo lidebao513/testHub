@@ -1,5 +1,7 @@
-import logging
 import asyncio
+import logging
+
+from . import session_pool, session_registry
 from .ai_base import BaseBrowserAgent
 
 logger = logging.getLogger('django')
@@ -18,6 +20,10 @@ async def _stop_event_buses():
     自动重启 EventBus，不影响同一个 agent 再跑一条用例。
     """
     loop = asyncio.get_running_loop()
+    # 3b-3：池的专用 loop 上挂着常驻 BrowserSession/EventBus，逐任务停掉会
+    # 破坏复用；这些总线由 BrowserSessionPool.stop()/close() 统一回收。
+    if getattr(loop, '_testhub_pool_loop', False):
+        return
     buses = list(getattr(loop, '_eventbus_instances', ()) or ())
     for bus in buses:
         try:
@@ -74,4 +80,46 @@ def run_full_process_sync(task_description: str, analysis_callback=None, step_ca
         agent_holder['agent'] = agent
 
     logger.info(f"DEBUG: Agent created successfully ({type(agent).__name__}), starting event loop")
+
+    # 3b-3：显式开关 + 合法 alias 才进池；池忙/创建失败都降级到既有同步链路。
+    if session_pool.pool_enabled() and session_registry.is_named_session_active(session_alias):
+        alias = str(session_alias)
+
+        def _profile_factory(pooled_alias: str):
+            registry = session_registry.SessionRegistry(
+                session_registry.configured_state_dir()
+            )
+            state_path = registry.prepare_runtime_state(
+                pooled_alias, registry.load(pooled_alias)
+            )
+            try:
+                profile = agent._create_browser_profile(
+                    str(state_path), session_alias=pooled_alias
+                )
+                return profile, state_path
+            except Exception:
+                registry.cleanup_runtime_state(state_path)
+                raise
+
+        def _coro_factory(pooled_session):
+            return agent.run_full_process(
+                task_description,
+                analysis_callback,
+                step_callback,
+                should_stop,
+                session_alias=alias,
+                persist_session_state=persist_session_state,
+                pooled_session=pooled_session,
+            )
+
+        try:
+            return session_pool.get_pool().run_sync(
+                alias,
+                _coro_factory,
+                profile_factory=_profile_factory,
+                persist=bool(persist_session_state),
+            )
+        except session_pool.PoolError as exc:
+            logger.warning("命名会话池不可用，降级为独立会话: %s", exc)
+
     return _run_sync(agent.run_full_process(task_description, analysis_callback, step_callback, should_stop, session_alias=session_alias, persist_session_state=persist_session_state))

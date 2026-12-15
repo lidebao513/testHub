@@ -71,6 +71,22 @@ def test_no_registered_bus_is_noop():
     assert result == 'done'
 
 
+def test_pool_loop_bus_is_not_stopped():
+    """3b-3：池的专用 loop 上常驻 session 不能被逐任务清理误停。"""
+    bus = FakeBus()
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        loop._testhub_pool_loop = True
+        loop._eventbus_instances = {bus}
+        return await ai_agent._run_with_eventbus_cleanup(
+            asyncio.sleep(0, result='done')
+        )
+
+    assert asyncio.run(main()) == 'done'
+    assert bus.stopped is False
+
+
 def test_all_sync_entries_use_cleanup():
     with open(ai_agent.__file__, encoding='utf-8') as fh:
         src = fh.read()

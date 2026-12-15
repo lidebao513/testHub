@@ -2762,10 +2762,12 @@ class BaseBrowserAgent:
             return None
 
     async def run_task(self, task_description: str, planned_tasks=None, callback=None, should_stop=None,
-                       session_alias=None, persist_session_state=False):
-        """PW-3a：session_alias / persist_session_state 仅在开关+目录齐备时生效。
+                       session_alias=None, persist_session_state=False, pooled_session=None):
+        """PW-3a/3b：session_alias / persist_session_state 仅在开关+目录齐备时生效。
 
         默认 None/False → 完全走 #180 每任务临时 profile，行为零变化。
+        3b-3：pooled_session 非 None 时复用池内 BrowserSession，跳过本次
+        runtime state 物化/清理（由池在驱逐/停止时统一处理）。
         """
         # #178 模型分级：先定用哪个模型，再做连通性校验——校验必须打在真正会用的模型上
         routing_info = self._apply_model_routing(task_description, planned_tasks)
@@ -3023,7 +3025,7 @@ class BaseBrowserAgent:
         # 任何异常都降级为全新会话（不阻断执行），fail-open 与 #180 隔离语义一致。
         _session_registry = None
         _runtime_state_path = None
-        if session_registry.is_named_session_active(session_alias):
+        if pooled_session is None and session_registry.is_named_session_active(session_alias):
             try:
                 _session_registry = session_registry.SessionRegistry(
                     session_registry.configured_state_dir()
@@ -3036,24 +3038,27 @@ class BaseBrowserAgent:
                 _session_registry = None
                 _runtime_state_path = None
 
-        browser_profile = self._create_browser_profile(
-            str(_runtime_state_path) if _runtime_state_path else None,
-            session_alias=session_alias,
-        )
+        agent_kwargs = {
+            'task': final_task,
+            'llm': self.llm,
+            'controller': controller,
+            'use_vision': False,
+            'max_actions_per_step': 10,  # 增加步进密度，减少总步骤数，降低超时风险
+            'max_retries': 1,  # 减少重试次数以提高速度 (从2改为1)
+            'max_failures': 2,  # 减少最大失败次数，避免过长等待 (从默认3改为2)
+            'llm_timeout': 60,  # 设置LLM调用超时为60秒（支持硅基流动等大模型API）
+            'step_timeout': 90,  # 设置每步超时为90秒
+            'generate_gif': self.enable_gif,  # 根据开关决定是否生成GIF
+        }
+        if pooled_session is not None:
+            agent_kwargs['browser_session'] = pooled_session
+        else:
+            agent_kwargs['browser_profile'] = self._create_browser_profile(
+                str(_runtime_state_path) if _runtime_state_path else None,
+                session_alias=session_alias,
+            )
 
-        agent = Agent(
-            task=final_task,
-            llm=self.llm,
-            controller=controller,
-            browser_profile=browser_profile,
-            use_vision=False,
-            max_actions_per_step=10,  # 增加步进密度，减少总步骤数，降低超时风险
-            max_retries=1,  # 减少重试次数以提高速度 (从2改为1)
-            max_failures=2,  # 减少最大失败次数，避免过长等待 (从默认3改为2)
-            llm_timeout=60,  # 设置LLM调用超时为60秒（支持硅基流动等大模型API）
-            step_timeout=90,  # 设置每步超时为90秒
-            generate_gif=self.enable_gif,  # 根据开关决定是否生成GIF
-        )
+        agent = Agent(**agent_kwargs)
         agent._task_was_done = False
         agent._pending_status_task_id = None
         agent._pending_status_task_description = None
@@ -3455,7 +3460,8 @@ class BaseBrowserAgent:
         }
 
     async def run_full_process(self, task_description: str, analysis_callback=None, step_callback=None,
-                               should_stop=None, session_alias=None, persist_session_state=False):
+                               should_stop=None, session_alias=None, persist_session_state=False,
+                               pooled_session=None):
         planned_tasks = await self.analyze_task(task_description)
         if analysis_callback:
             if asyncio.iscoroutinefunction(analysis_callback):
@@ -3466,4 +3472,5 @@ class BaseBrowserAgent:
         return await self.run_task(
             task_description, planned_tasks, step_callback, should_stop,
             session_alias=session_alias, persist_session_state=persist_session_state,
+            pooled_session=pooled_session,
         )
