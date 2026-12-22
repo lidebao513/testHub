@@ -5,7 +5,11 @@ from __future__ import annotations
 import types
 
 from apps.ui_automation import ai_base
-from apps.ui_automation.context_metrics import build_context_metrics, build_snapshot_index
+from apps.ui_automation.context_metrics import (
+    build_context_metrics,
+    build_snapshot_index,
+    render_snapshot_index,
+)
 
 
 class TestContextMetrics:
@@ -64,6 +68,38 @@ class TestContextMetrics:
         assert build_snapshot_index(None) == []
         assert build_snapshot_index({"elements": None}) == []
 
+    def test_render_snapshot_index_builds_compact_prompt_block(self):
+        index = build_snapshot_index(
+            {
+                "elements": [
+                    {
+                        "index": 3,
+                        "label": "提交\n按钮",
+                        "tag": "button",
+                        "selector": "#submit",
+                        "internal": "x",
+                    },
+                    "not-a-dict",
+                ]
+            }
+        )
+        block = render_snapshot_index(index)
+        assert "PRE-EXPLORED ELEMENT INDEX" in block
+        assert "[3]" in block
+        assert '"提交 按钮"' in block
+        assert "<button>" in block
+        assert "selector=#submit" in block
+        assert "internal" not in block
+
+    def test_render_snapshot_index_empty_and_limit_safe(self):
+        assert render_snapshot_index(None) == ""
+        assert render_snapshot_index([]) == ""
+        assert render_snapshot_index([{"index": 1, "label": "x"}], max_items=0) == ""
+        index = [{"index": i, "label": f"item-{i}"} for i in range(20)]
+        block = render_snapshot_index(index, max_items=3)
+        assert "[0]" in block and "[2]" in block
+        assert "[3]" not in block
+
 
 def test_get_usage_snapshot_attaches_context_metrics_without_breaking_fields():
     fake = types.SimpleNamespace(
@@ -79,8 +115,12 @@ def test_get_usage_snapshot_attaches_context_metrics_without_breaking_fields():
         routed_model="glm-5.4",
         model_name="glm-5.4",
         routing_info={"tier": "simple"},
+        _snapshot_index=[{"index": 1, "label": "搜索框"}],
+        _plan_context={"document_id": 7, "title": "需求文档"},
     )
     snap = ai_base.BaseBrowserAgent.get_usage_snapshot(fake)
+    assert snap["snapshot_index"] == [{"index": 1, "label": "搜索框"}]
+    assert snap["plan_context"] == {"document_id": 7, "title": "需求文档"}
     assert snap["routed_model"] == "glm-5.4"
     assert snap["pre_explore"]["count"] == 30
     assert snap["routing"] == {"tier": "simple"}

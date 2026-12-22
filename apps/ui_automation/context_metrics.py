@@ -97,3 +97,50 @@ def build_snapshot_index(pre_explore: dict | None) -> list[dict]:
             }
         )
     return index
+
+
+_MAX_INDEX_ITEMS = 15
+_MAX_LABEL_CHARS = 40
+_MAX_SELECTOR_CHARS = 80
+
+
+def render_snapshot_index(index: list[dict] | None, max_items: int = _MAX_INDEX_ITEMS) -> str:
+    """把精简索引渲染为可注入 prompt 的「按需读快照」块；无索引返回空串。
+
+    与批次 B 的 ``build_snapshot_index`` 配套：只渲染已裁剪的索引，
+    不触碰 browser-use 0.10.1 的 DOM 消息管线。
+    """
+    if not isinstance(index, list) or not index:
+        return ""
+    try:
+        limit = min(int(max_items), 50)
+    except (TypeError, ValueError):
+        limit = _MAX_INDEX_ITEMS
+    if limit <= 0:
+        return ""
+
+    lines: list[str] = []
+    for item in index[:limit]:
+        if not isinstance(item, dict):
+            continue
+        idx = item.get("index")
+        label = " ".join(str(item.get("label") or "").split())[:_MAX_LABEL_CHARS]
+        tag = str(item.get("tag") or "").strip()
+        selector = " ".join(str(item.get("selector") or "").split())[:_MAX_SELECTOR_CHARS]
+        if idx is None and not label and not selector:
+            continue
+        head = f"[{idx}]" if idx is not None else "[-]"
+        parts = [head]
+        if label:
+            parts.append(f'"{label}"')
+        if tag:
+            parts.append(f"<{tag}>")
+        if selector:
+            parts.append(f"selector={selector}")
+        lines.append(" ".join(parts))
+    if not lines:
+        return ""
+    return (
+        "\n\nPRE-EXPLORED ELEMENT INDEX (use on demand; prefer these selectors"
+        " over re-reading the full DOM):\n" + "\n".join(lines)
+    )

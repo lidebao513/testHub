@@ -21,7 +21,8 @@ from urllib.parse import urlparse
 from . import session_registry
 from .history_utils import history_steps
 from .skill_loader import BLOCK_START_PREFIX, load_skill, render_skill_block
-from .context_metrics import build_context_metrics
+from .context_metrics import build_context_metrics, build_snapshot_index, render_snapshot_index
+from .plan_context import render_plan_block
 
 # 加载环境变量
 load_dotenv()
@@ -2014,6 +2015,9 @@ class BaseBrowserAgent:
         self.routing_info = {}
         self._usage_snapshot = None
         self._pre_explore_summary = None
+        # PW-4 / PW-6 批次 C：精简快照索引与 Plan 上下文（纯增量，默认空）
+        self._snapshot_index = []
+        self._plan_context = {}
         # #181 三层断言：执行结束后由 run_task 写入（dict，见 assertions.AssertionReport.to_dict）
         self._assertion_report = None
 
@@ -2154,6 +2158,8 @@ class BaseBrowserAgent:
             'context_metrics': build_context_metrics(
                 usage, pre_explore, steps=usage.get('steps')
             ),
+            'snapshot_index': getattr(self, '_snapshot_index', None) or [],
+            'plan_context': getattr(self, '_plan_context', None) or {},
         }
 
     def _format_action(self, action):
@@ -2730,6 +2736,8 @@ class BaseBrowserAgent:
             'snapshot_chars': len(block),
             'elements': elements,
         }
+        # PW-4 批次 C：生成精简索引供按需读快照注入（不改驱动层消息管线）
+        self._snapshot_index = build_snapshot_index(self._pre_explore_summary)
 
         logger.info(f'🔎 {block.splitlines()[0]}')
         logger.info(f'🔎 预探索前 {min(_PRE_EXPLORE_RENDER_LIMIT, len(elements))} 项: {elements[:_PRE_EXPLORE_RENDER_LIMIT]}')
@@ -2942,6 +2950,10 @@ class BaseBrowserAgent:
 
         # 构建强化版 Prompt
         final_task = task_description
+        # PW-6 批次 C：Plan 上下文仅作目标背景；默认空 → 零行为变化
+        plan_block = render_plan_block(getattr(self, '_plan_context', None))
+        if plan_block:
+            final_task += plan_block
         if planned_tasks:
             final_task += "\n\nIMPORTANT INSTRUCTION:\n"
             final_task += "You have a list of sub-tasks. Execute strictly in order.\n"
@@ -2962,6 +2974,10 @@ class BaseBrowserAgent:
         # #177：预探索指令放在规则区之前，确保模型先读到"先看页面再动手"
         if pre_explore_on:
             final_task += build_pre_explore_prompt()
+            # PW-4 批次 C：按需读快照索引（仅已裁剪的精简索引，不重扫 DOM）
+            snapshot_block = render_snapshot_index(getattr(self, '_snapshot_index', None))
+            if snapshot_block:
+                final_task += snapshot_block
 
         # PW-1：Skill 纪律块。放在预探索之后、安全边界/规则区之前，
         # 让模型先建立"观察→执行→核验"纪律再读具体操作规则。
@@ -3467,7 +3483,9 @@ class BaseBrowserAgent:
 
     async def run_full_process(self, task_description: str, analysis_callback=None, step_callback=None,
                                should_stop=None, session_alias=None, persist_session_state=False,
-                               pooled_session=None):
+                               pooled_session=None, plan_context=None):
+        # PW-6 批次 C：Plan 阶段显性化，可选上下文显式挂到 agent 供 run_task 与归因读取
+        self._plan_context = plan_context if isinstance(plan_context, dict) else {}
         planned_tasks = await self.analyze_task(task_description)
         if analysis_callback:
             if asyncio.iscoroutinefunction(analysis_callback):
