@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .pw_mcp_client import generate_script, is_safe_target_url
+from .script_review import review_script
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,14 @@ class ScriptGenerateView(APIView):
         steps = result.get("steps") or []
         out_language = result.get("language") or language
 
+        # PW-5：预览阶段附静态评审报告，不阻断人工复核；落库时由 TestScriptViewSet 拦截高危项。
+        review = review_script(content, out_language)
+        if not review.ok:
+            logger.warning(
+                "ScriptGenerateView: 生成脚本未通过静态评审 codes=%s",
+                sorted({f.code for f in review.errors}),
+            )
+
         return Response(
             {
                 "content": content,
@@ -121,5 +130,6 @@ class ScriptGenerateView(APIView):
                 "source": "pw-mcp",
                 "target_url": target_url,
                 "instruction": safe_instruction,
+                "review": review.to_dict(),
             }
         )
