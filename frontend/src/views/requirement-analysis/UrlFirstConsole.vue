@@ -29,30 +29,19 @@
           <template #header>
             <span>① 被测环境与凭证</span>
           </template>
-          <el-form :model="form" label-width="104px">
-            <el-form-item label="被测地址" required>
+          <el-form :model="form" label-width="0">
+            <el-form-item>
               <el-input
-                v-model="form.baseUrl"
-                placeholder="https://host:port/path（端口 80/443 可省略）"
-                clearable
-              />
-            </el-form-item>
-            <el-form-item label="登录账号">
-              <el-input v-model="form.username" placeholder="可选，留空则匿名访问" clearable />
-            </el-form-item>
-            <el-form-item label="登录密码">
-              <el-input v-model="form.password" type="password" show-password placeholder="可选" />
-            </el-form-item>
-            <el-form-item label="动态码 OTP">
-              <el-input v-model="form.otp" placeholder="可选，30~60 秒有效，生成前再填" clearable />
-            </el-form-item>
-            <el-form-item label="变更文件">
-              <el-input
-                v-model="form.changedFiles"
+                v-model="form.rawInput"
                 type="textarea"
-                :rows="3"
-                placeholder="可选，每行一个文件路径；后续作为靶向辅助证据，不产出代码用例"
+                :rows="12"
+                :placeholder="rawPlaceholder"
+                @input="syncFromRawInput"
               />
+              <div class="hint raw-input-hint">
+                按行自动识别「被测地址 / 登录账号 / 登录密码 / 动态码 OTP / 变更文件」（中英文冒号或 = 均可）；
+                「变更文件」后可连续多行列路径，也支持粘贴 JSON 对象；凭证仅停留当前页面，不随解析发送、不落库。
+              </div>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="parsing" @click="parseTarget">解析地址</el-button>
@@ -318,14 +307,28 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/utils/api'
+import { parseCredentialBlock } from '@/utils/credential_block'
 
 const form = reactive({
+  rawInput: '',
   baseUrl: '',
   username: '',
   password: '',
   otp: '',
   changedFiles: ''
 })
+const rawPlaceholder = [
+  '被测地址：https://host:port/path',
+  '登录账号：可选，留空则匿名访问',
+  '登录密码：可选',
+  '动态码 OTP：可选，30~60 秒有效，生成前再填',
+  '变更文件：',
+  '可选，每行一个文件路径；后续作为靶向辅助证据，不产出代码用例'
+].join('\n')
+function syncFromRawInput() {
+  const parsed = parseCredentialBlock(form.rawInput)
+  Object.assign(form, parsed)
+}
 const preview = ref(null)
 const parseError = ref('')
 const parsing = ref(false)
@@ -540,6 +543,7 @@ function normalizeUrl(raw) {
 }
 
 function parseTarget() {
+  syncFromRawInput()
   parseError.value = ''
   preview.value = null
   parsing.value = true
@@ -554,6 +558,7 @@ function parseTarget() {
 
 function resetForm() {
   stopPolling()
+  form.rawInput = ''
   form.baseUrl = ''
   form.username = ''
   form.password = ''
@@ -610,8 +615,8 @@ async function scanModules() {
       login_password: form.password,
       login_otp: form.otp,
       max_pages: 8,
-      timeout: 8
-    })
+      timeout: 60
+    }, { timeout: 120000 })
     if (!data?.ok) throw new Error(data?.error || '扫描模块失败')
     modules.value = data.modules || []
     scanInfo.value = data.scan || null
@@ -659,6 +664,12 @@ async function recognizeProject() {
 }
 .mt {
   margin-top: 16px;
+}
+.raw-input-hint {
+  margin-top: 8px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.7;
 }
 .preview {
   margin-top: 12px;
