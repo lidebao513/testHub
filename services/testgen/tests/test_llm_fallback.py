@@ -291,3 +291,27 @@ def test_vision_model_keeps_images():
     _, user_msg = seen[0]
     assert isinstance(user_msg[0]["content"], list)
     assert any(p.get("type") == "image_url" for p in user_msg[0]["content"])
+
+
+def test_kimi_k3_omits_temperature():
+    """dashscope kimi-k3 不支持 temperature；按模型能力剔除以免 400 参数错误直接判死。"""
+    llm_fallback.reset_fallback_cache()
+    seen: list[dict] = []
+
+    def handler(**kwargs):
+        seen.append(kwargs)
+        return _resp("ok")
+
+    with patch("openai.OpenAI", return_value=_client(handler)):
+        resp = llm_fallback.chat_with_fallback(
+            channel="llm",
+            api_key="k",
+            base_url="https://x",
+            timeout=10,
+            model="kimi-k3.1-pro",
+            model_chain=["kimi-k3.1-pro", "glm-5.4"],
+            messages=[{"role": "user", "content": "hi"}],
+        )
+    assert resp.choices[0].message.content == "ok"
+    assert seen[0]["model"] == "kimi-k3.1-pro"
+    assert "temperature" not in seen[0]

@@ -158,6 +158,14 @@ def _strip_images(messages: list[dict[str, Any]], model: str) -> list[dict[str, 
     return out
 
 
+def _supports_temperature(model: str) -> bool:
+    """dashscope 兼容网关下 kimi-k3 系列不支持 temperature 参数（400 invalid_parameter_error）。
+
+    400 属「真实参数错误」不触发降级，若不按模型能力剔除该参数，链头将直接判死。
+    """
+    return "kimi-k3" not in (model or "").lower()
+
+
 # 厂商规格缓存（避免每次 LLM 调用都读 DB）：30s TTL
 _PROVIDER_CACHE: dict[str, Any] = {"ts": 0.0, "specs": []}
 _PROVIDER_TTL = 30.0
@@ -325,18 +333,17 @@ def chat_with_fallback(  # noqa: C901, PLR0912, PLR0915
             # - 真实错误（参数错误）→ 不降级，直接判死。
             for attempt in range(1 + _MAX_TRANSIENT_RETRY):
                 try:
-                    resp = client.chat.completions.create(  # type: ignore[call-overload]
-                        model=m,
-                        messages=_strip_images(messages, m),
-                        temperature=temperature,
-                        # 护栏开启时限制输出长度：不加 max_tokens 时模型按自身上限生成，
-                        # 长输出的单价是输入的数倍（36 元/百万 vs 12 元/百万）。
-                        **(
-                            {"max_tokens": budget_cfg.max_output_tokens}
-                            if budget_cfg.enforce
-                            else {}
-                        ),
-                    )
+                    create_kwargs: dict[str, Any] = {
+                        "model": m,
+                        "messages": _strip_images(messages, m),
+                    }
+                    if _supports_temperature(m):
+                        create_kwargs["temperature"] = temperature
+                    # 护栏开启时限制输出长度：不加 max_tokens 时模型按自身上限生成，
+                    # 长输出的单价是输入的数倍（36 元/百万 vs 12 元/百万）。
+                    if budget_cfg.enforce:
+                        create_kwargs["max_tokens"] = budget_cfg.max_output_tokens
+                    resp = client.chat.completions.create(**create_kwargs)  # type: ignore[call-overload]
                 except Exception as exc:  # 区分「可降级/可重试」与「真实错误」
                     if _is_auth_error(exc):
                         if p_idx < len(plist) - 1:

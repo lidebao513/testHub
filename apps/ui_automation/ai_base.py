@@ -1748,6 +1748,8 @@ _ACTION_TOKENS = (
 
 # 只接受固定 temperature 的模型（写死值，配置里的值对它们无效）
 _SPECIAL_MODEL_TEMPERATURE = (
+    # dashscope kimi-k3 系列不支持 temperature 参数（400 invalid_parameter_error），None 表示不传
+    ('kimi-k3', None),
     ('kimi-2.5', 1.0),
     ('kimi-k2.5', 1.0),
     ('kimi', 1.0),
@@ -2028,7 +2030,7 @@ class BaseBrowserAgent:
             model=model_name,
             api_key=self.api_key,
             base_url=self.base_url,
-            temperature=temperature,
+            **({} if temperature is None else {'temperature': temperature}),
             callbacks=[RawResponseLogger(), self._token_counter]
         )
 

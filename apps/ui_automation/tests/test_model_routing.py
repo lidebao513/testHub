@@ -144,6 +144,13 @@ def test_temperature_special_model_forces_value():
     assert "kimi" in source
 
 
+def test_temperature_kimi_k3_omits_parameter():
+    """dashscope kimi-k3 不支持 temperature，须返回 None 以免 400 判死。"""
+    temp, source = ai_base._resolve_temperature("kimi-k3.1-pro", 0.7)
+    assert temp is None
+    assert "kimi-k3" in source
+
+
 def test_temperature_uses_configured_when_present():
     assert ai_base._resolve_temperature("deepseek-v4-pro", 0.3)[0] == 0.3
 
