@@ -42,8 +42,8 @@
 把下面三行写进项目的 `.env`（如果项目有 sidecar，如 `services/testgen/.env`，**两处都要写同样的值**）：
 
 ```dotenv
-LLM_MODEL_REGISTRY=glm-5.4|llm|2027-03-05|on,kimi-k3.1-pro|llm|2027-02-02|on,deepseek-v4.1-flash-1214|llm|2027-03-16|on,decision-model|llm|2027-02-24|on,qwen4-35b-a3b|llm|2027-03-05|on
-LLM_MODEL_CHAIN=kimi-k3.1-pro,decision-model,glm-5.4,qwen4-35b-a3b,deepseek-v4.1-flash-1214
+LLM_MODEL_REGISTRY=glm-5.4|llm|2027-03-05|on,kimi-k3.1-pro|llm|2027-02-02|on,deepseek-v4.1-flash-1214|llm|2027-03-16|on,decision-model|llm|2027-02-24|off,qwen4-35b-a3b|llm|2027-03-05|on
+LLM_MODEL_CHAIN=kimi-k3.1-pro,glm-5.4,qwen4-35b-a3b,deepseek-v4.1-flash-1214
 LLM_MODEL_REGISTRY_SNAPSHOT=2026-12-17
 ```
 
@@ -68,7 +68,7 @@ LLM_DAILY_TOKEN_BUDGET=300000
 ```dotenv
 LLM_MODEL_ALLOWLIST=                  # 推荐：留空，交给登记册 + 付费关键字判定（深链等其它 provider 不受影响）
 # 或显式列出全部新模型（逗号分隔，逐字一致）：
-# LLM_MODEL_ALLOWLIST=glm-5.4,kimi-k3.1-pro,deepseek-v4.1-flash-1214,decision-model,qwen4-35b-a3b
+# LLM_MODEL_ALLOWLIST=glm-5.4,kimi-k3.1-pro,deepseek-v4.1-flash-1214,qwen4-35b-a3b
 ```
 
 ---
@@ -114,20 +114,19 @@ LLM_MODEL_ALLOWLIST=                  # 推荐：留空，交给登记册 + 付�
 | 1 | `glm-5.4` | llm | 2027-03-05 | 登记日 + 78 天 | on | ✅ 名称/日期/类型正确，未到期 |
 | 2 | `kimi-k3.1-pro` | llm | 2027-02-02 | 登记日 + 47 天 | on | ✅ 名称/日期/类型正确，未到期 |
 | 3 | `deepseek-v4.1-flash-1214` | llm | 2027-03-16 | 登记日 + 89 天 | on | ✅ 注意后缀 `-1214` 不能漏 |
-| 4 | `decision-model` | llm | 2027-02-24 | 登记日 + 69 天 | on | ✅ 名称/日期/类型正确，未到期 |
+| 4 | `decision-model` | llm | 2027-02-24 | 登记日 + 69 天 | **off** | ⚠️ 2026-12-22 真实调用稳定 400 `url error`（dashscope 兼容网关不可路由）；按「400 参数错误不降级」纪律标 off 并移出链，待确认真实 API model id 再启用 |
 | 5 | `qwen4-35b-a3b` | llm | 2027-03-05 | 登记日 + 78 天 | on | ✅ 注意后缀 `-a3b` 不能漏 |
 
-**降级链检查**（应为到期升序）：
+**降级链检查**（2026-12-22 真实调用复核后，应为到期升序）：
 
 | 顺序 | 模型 | 到期日 | 校验 |
 |------|------|--------|------|
-| 1 | kimi-k3.1-pro | 2027-02-02 | ✅ 最早到期，排第一 |
-| 2 | decision-model | 2027-02-24 | ✅ |
-| 3 | glm-5.4 | 2027-03-05 | ✅ 与下一项同日，保持书写顺序 |
-| 4 | qwen4-35b-a3b | 2027-03-05 | ✅ |
-| 5 | deepseek-v4.1-flash-1214 | 2027-03-16 | ✅ 最晚到期，排最后 |
+| 1 | kimi-k3.1-pro | 2027-02-02 | ✅ 最早到期，排第一；真实调用 200（网关不支持 `temperature`，调用层已按模型能力剔除） |
+| 2 | glm-5.4 | 2027-03-05 | ✅ 与下一项同日，保持书写顺序；真实调用 200 |
+| 3 | qwen4-35b-a3b | 2027-03-05 | ✅ 真实调用 200 |
+| 4 | deepseek-v4.1-flash-1214 | 2027-03-16 | ✅ 最晚到期，排最后；真实调用 200 |
 
-> 本批次 5 个模型均为 `llm` 类型、均开启、均未到期，**预期链路健康 = 全绿**。校验脚本若报任何模型不可用，先回头核对上表的名称和日期是否逐字一致。
+> 本批次 5 个登记项均为 `llm` 类型、均未到期；其中 4 个启用模型已通过 dashscope 兼容网关真实调用（200），**链路健康 = 全绿**。`decision-model` 因网关 400 不可路由标 off；若目标项目网关支持该模型，可改回 `on` 并加入链（到期升序第二位）。
 
 ---
 

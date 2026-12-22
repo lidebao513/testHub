@@ -28,11 +28,11 @@ LLM_API_KEY=<从本仓 services/testgen/.env 的 LLM_API_KEY 复制，勿入库>
 LLM_TIMEOUT=60
 
 # ---- 文本降级链（按到期升序：用完即停，先消耗快过期的）----
-LLM_MODEL_CHAIN=kimi-k3.1-pro,decision-model,glm-5.4,qwen4-35b-a3b,deepseek-v4.1-flash-1214
-EXPERT_MODEL_CHAIN=kimi-k3.1-pro,decision-model,glm-5.4,qwen4-35b-a3b,deepseek-v4.1-flash-1214
+LLM_MODEL_CHAIN=kimi-k3.1-pro,glm-5.4,qwen4-35b-a3b,deepseek-v4.1-flash-1214
+EXPERT_MODEL_CHAIN=kimi-k3.1-pro,glm-5.4,qwen4-35b-a3b,deepseek-v4.1-flash-1214
 
 # ---- 模型登记册：模型名|类型|到期日|开关 ----
-LLM_MODEL_REGISTRY=glm-5.4|llm|2027-03-05|on,kimi-k3.1-pro|llm|2027-02-02|on,deepseek-v4.1-flash-1214|llm|2027-03-16|on,decision-model|llm|2027-02-24|on,qwen4-35b-a3b|llm|2027-03-05|on
+LLM_MODEL_REGISTRY=glm-5.4|llm|2027-03-05|on,kimi-k3.1-pro|llm|2027-02-02|on,deepseek-v4.1-flash-1214|llm|2027-03-16|on,decision-model|llm|2027-02-24|off,qwen4-35b-a3b|llm|2027-03-05|on
 LLM_MODEL_REGISTRY_SNAPSHOT=2026-12-17
 LLM_MODEL_DEFAULT_EXPIRY_DAYS=30
 
@@ -47,16 +47,16 @@ LLM_CALL_MAX_OUTPUT_TOKENS=4096
 LLM_QUOTA_STATE_PATH=
 ```
 
-**当前链路一览**（链上 5 个模型全是 `llm` 类型、全开启、全未到期，预期链路全绿）：
+**当前链路一览**（2026-12-22 真实调用复核：链上 4 个模型全部 200，链路全绿）：
 
 | 顺序 | 模型名 | 到期日 | 说明 |
 |------|--------|--------|------|
-| 1 | `kimi-k3.1-pro` | 2027-02-02 | 最早到期，优先消耗（注意是 **k3.1** 不是 k1.1） |
-| 2 | `decision-model` | 2027-02-24 | |
-| 3 | `glm-5.4` | 2027-03-05 | 与下一项同日，保持书写顺序 |
-| 4 | `qwen4-35b-a3b` | 2027-03-05 | 注意后缀 `-a3b` |
-| 5 | `deepseek-v4.1-flash-1214` | 2027-03-16 | 注意后缀 `-1214` |
+| 1 | `kimi-k3.1-pro` | 2027-02-02 | 最早到期，优先消耗（注意是 **k3.1** 不是 k1.1）；网关不支持 `temperature`，参考实现须按模型能力剔除该参数 |
+| 2 | `glm-5.4` | 2027-03-05 | 与下一项同日，保持书写顺序 |
+| 3 | `qwen4-35b-a3b` | 2027-03-05 | 注意后缀 `-a3b` |
+| 4 | `deepseek-v4.1-flash-1214` | 2027-03-16 | 注意后缀 `-1214` |
 
+> `decision-model` 仍留在登记册但标 `off`：dashscope 兼容网关稳定返回 400 `url error`（不可路由），而 400 按规则不降级，故移出链；若目标项目网关支持该模型，可置 `on` 并按到期日（2027-02-24）插入第 2 位。
 > `LLM_MODEL=kimi-k3.1-pro` 是没配链时的兜底单模型（也是专家模型缺省值），**实际调用走 `LLM_MODEL_CHAIN` / `EXPERT_MODEL_CHAIN`**，链头为 kimi-k3.1-pro。
 
 ---
@@ -65,7 +65,7 @@ LLM_QUOTA_STATE_PATH=
 
 ### 2.1 调用入口
 - 所有 LLM 调用**统一走一个函数**（参考实现里的 `chat_with_fallback`），禁止各调用点自己写降级。
-- 用 OpenAI 兼容协议：`POST {base_url}/chat/completions`，即 SDK 的 `client.chat.completions.create(model, messages, temperature)`。
+- 用 OpenAI 兼容协议：`POST {base_url}/chat/completions`，即 SDK 的 `client.chat.completions.create(model, messages, temperature)`；对 `kimi-k3` 系列须**剔除 `temperature`**（400 参数错误不降级，见 §3 参考实现）。
 - 参数：`channel`（通道标识，用于缓存隔离）、`api_key`、`base_url`、`timeout`、`model`、`model_chain`、`messages`、`temperature`。
 
 ### 2.2 调用前护栏（`check_call`，fail-closed）
@@ -386,10 +386,12 @@ def chat_with_fallback(*, channel: str, messages: list[dict], cfg: Settings,
                 continue  # 跳过该模型
         for attempt in range(3):  # 1 次正常 + 最多 2 次瞬时重试
             try:
-                resp = client.chat.completions.create(
-                    model=m, messages=messages, temperature=temperature,
-                    **({"max_tokens": cfg.max_output_tokens} if cfg.enforce else {}),
-                )
+                kwargs: dict = {"model": m, "messages": messages}
+                if "kimi-k3" not in m.lower():  # dashscope kimi-k3 不支持 temperature
+                    kwargs["temperature"] = temperature
+                if cfg.enforce:
+                    kwargs["max_tokens"] = cfg.max_output_tokens
+                resp = client.chat.completions.create(**kwargs)
                 _best_index[channel] = idx
                 try:
                     u = resp.usage
@@ -433,7 +435,7 @@ print(resp.choices[0].message.content)
 
 **期望行为**：
 1. 首次调用从链头 `kimi-k3.1-pro` 开始（已按到期升序）。
-2. 若 kimi 返回 404/额度耗尽 → 本地标记 → 自动切 `decision-model`，依次类推。
+2. 若 kimi 返回 404/额度耗尽 → 本地标记 → 自动切 `glm-5.4`，依次类推。
 3. 若某次超时 → 同一模型退避重试 2 次，仍失败才切下一个。
 4. 若 key 无效（401）→ 直接报错，**不**遍历整链。
 5. 成功后按真实用量记账，下次调用直接命中已验证模型。
