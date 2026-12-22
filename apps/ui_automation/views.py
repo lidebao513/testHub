@@ -3086,6 +3086,14 @@ class AICaseViewSet(viewsets.ModelViewSet):
                     except Exception as e:
                         logger.error(f"更新步骤状态失败: {e}")
 
+                # PW-6 批次 C：Plan 阶段显性化，非阻断构造需求三件套上下文
+                from .plan_context import plan_context_from_case
+                try:
+                    plan_context = plan_context_from_case(ai_case)
+                except Exception as exc:
+                    logger.warning(f"Plan 上下文构造跳过（不影响执行）: {exc}")
+                    plan_context = {}
+
                 # #178：交给 agent_holder 把 agent 带回，用于执行结束后的用量/成本归因
                 history = run_full_process_sync(
                     ai_case.task_description,
@@ -3095,6 +3103,7 @@ class AICaseViewSet(viewsets.ModelViewSet):
                     agent_holder=agent_holder,
                     session_alias=session_alias,
                     persist_session_state=persist_session_state,
+                    plan_context=plan_context,
                 )
 
                 # 检查是否是手动停止

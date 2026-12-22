@@ -70,7 +70,7 @@ def analyze_task_sync(task_description: str, execution_mode='text'):
     agent = BrowserAgent(execution_mode='text')
     return _run_sync(agent.analyze_task(task_description))
 
-def run_full_process_sync(task_description: str, analysis_callback=None, step_callback=None, should_stop=None, execution_mode='text', enable_gif=True, case_name=None, agent_holder=None, session_alias=None, persist_session_state=False):
+def run_full_process_sync(task_description: str, analysis_callback=None, step_callback=None, should_stop=None, execution_mode='text', enable_gif=True, case_name=None, agent_holder=None, session_alias=None, persist_session_state=False, plan_context=None):
     logger.info(f"DEBUG: Entering run_full_process_sync with execution_mode=text, enable_gif={enable_gif}")
 
     agent = BrowserAgent(execution_mode='text', enable_gif=enable_gif, case_name=case_name)
@@ -110,6 +110,7 @@ def run_full_process_sync(task_description: str, analysis_callback=None, step_ca
                 session_alias=alias,
                 persist_session_state=persist_session_state,
                 pooled_session=pooled_session,
+                plan_context=plan_context,
             )
 
         try:
@@ -122,4 +123,4 @@ def run_full_process_sync(task_description: str, analysis_callback=None, step_ca
         except session_pool.PoolError as exc:
             logger.warning("命名会话池不可用，降级为独立会话: %s", exc)
 
-    return _run_sync(agent.run_full_process(task_description, analysis_callback, step_callback, should_stop, session_alias=session_alias, persist_session_state=persist_session_state))
+    return _run_sync(agent.run_full_process(task_description, analysis_callback, step_callback, should_stop, session_alias=session_alias, persist_session_state=persist_session_state, plan_context=plan_context))
