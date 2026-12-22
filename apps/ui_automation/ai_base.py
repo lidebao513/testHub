@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 from . import session_registry
 from .history_utils import history_steps
 from .skill_loader import BLOCK_START_PREFIX, load_skill, render_skill_block
+from .context_metrics import build_context_metrics
 
 # 加载环境变量
 load_dotenv()
@@ -2150,6 +2151,9 @@ class BaseBrowserAgent:
             'steps': usage.get('steps'),
             'routing': getattr(self, 'routing_info', {}) or {},
             'pre_explore': pre_explore if isinstance(pre_explore, dict) else {},
+            'context_metrics': build_context_metrics(
+                usage, pre_explore, steps=usage.get('steps')
+            ),
         }
 
     def _format_action(self, action):
@@ -2722,6 +2726,8 @@ class BaseBrowserAgent:
             'url': url,
             'title': title,
             'count': len(elements),
+            'raw_element_count': len(selector_map),
+            'snapshot_chars': len(block),
             'elements': elements,
         }
 

@@ -177,7 +177,10 @@ def test_script_create_accepts_draft_status(monkeypatch):
             'project': project.id,
             'name': 'ai_draft_1',
             'script_type': 'CODE',
-            'content': 'from playwright.sync_api import sync_playwright\n',
+            'content': (
+                'from playwright.sync_api import sync_playwright\n'
+                "assert page.title() == 'Example'\n"
+            ),
             'language': 'python',
             'framework': 'playwright',
             'status': 'draft',

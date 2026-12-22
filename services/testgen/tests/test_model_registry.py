@@ -201,8 +201,8 @@ def test_multimodal_allowed_realtime_rejected(monkeypatch):
     monkeypatch.setenv("LLM_MODEL_ALLOWLIST", "")
     monkeypatch.setenv(
         "LLM_MODEL_REGISTRY",
-        "qwen3.8-omni-flash|multimodal|2026-12-17|on,"
-        "qwen3.8-omni-flash-realtime|realtime|2026-12-21|on",
+        f"qwen3.8-omni-flash|multimodal|{(date.today() + timedelta(days=30)).isoformat()}|on,"
+        f"qwen3.8-omni-flash-realtime|realtime|{(date.today() + timedelta(days=45)).isoformat()}|on",
     )
     cfg = load_settings()
     msgs = [{"role": "user", "content": "x"}]

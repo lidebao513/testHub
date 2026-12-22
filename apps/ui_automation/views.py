@@ -1,4 +1,5 @@
 from rest_framework import viewsets, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -43,6 +44,7 @@ from .serializers import (
 )
 from .operation_logger import log_operation
 from .history_utils import history_steps
+from .script_review import review_script
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -627,6 +629,22 @@ class TestScriptViewSet(viewsets.ModelViewSet):
             models.Q(owner=user) | models.Q(members=user)
         ).distinct()
         return TestScript.objects.filter(project__in=accessible_projects)
+
+    def perform_create(self, serializer):
+        # PW-5：仅对 AI 生成草稿（status=draft）做静态评审门禁；
+        # 人工创建脚本默认 status=confirmed，零行为变化。
+        data = serializer.validated_data
+        if data.get('status') == 'draft':
+            report = review_script(
+                str(data.get('content') or ''),
+                str(data.get('language') or 'python'),
+            )
+            if not report.ok:
+                codes = ', '.join(sorted({f.code for f in report.errors}))
+                raise ValidationError(
+                    {'content': f'AI 生成脚本未通过静态评审（{codes}），请修正后再保存'}
+                )
+        serializer.save()
 
 
 class TestSuiteViewSet(viewsets.ModelViewSet):
